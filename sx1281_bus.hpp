@@ -43,15 +43,20 @@ class SX1281Bus
   static constexpr uint32_t SPI_TIMEOUT_US = 20000;
   static constexpr size_t MAX_TRANSFER_SIZE = 4 + SX1281Regs::MAX_PAYLOAD_SIZE;
 
+  static constexpr uint32_t SPI_IDLE = 0U;
+  static constexpr uint32_t SPI_RUNNING = 1U;
+  static constexpr uint32_t SPI_DONE = 2U;
+  static constexpr uint32_t SPI_FAILED = 3U;
+
+  bool WaitReady();
   bool WaitNotBusy();
   bool Exchange(size_t size);
 
   LibXR::SPI& spi_;
   LibXR::GPIO& nss_;
   LibXR::GPIO& busy_;
-  std::atomic<LibXR::SPI::OperationRW::OperationPollingStatus> spi_status_{
-      LibXR::SPI::OperationRW::OperationPollingStatus::READY};
-  LibXR::SPI::OperationRW spi_op_;
+  std::atomic<uint32_t> spi_state_{SPI_IDLE};
+  LibXR::SPI::Callback spi_cb_;
   uint8_t tx_[MAX_TRANSFER_SIZE] = {};
   uint8_t rx_[MAX_TRANSFER_SIZE] = {};
 };

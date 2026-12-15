@@ -8,7 +8,16 @@
 #include "timebase.hpp"
 
 inline SX1281Bus::SX1281Bus(LibXR::SPI& spi, LibXR::GPIO& nss, LibXR::GPIO& busy)
-    : spi_(spi), nss_(nss), busy_(busy), spi_op_(spi_status_)
+    : spi_(spi),
+      nss_(nss),
+      busy_(busy),
+      spi_cb_(LibXR::SPI::Callback::Create(
+          [](bool, SX1281Bus* self, LibXR::ErrorCode ec)
+          {
+            self->spi_state_.store(ec == LibXR::ErrorCode::OK ? SPI_DONE : SPI_FAILED,
+                                   std::memory_order_release);
+          },
+          this))
 {
   nss_.SetConfig({.direction = LibXR::GPIO::Direction::OUTPUT_PUSH_PULL,
                   .pull = LibXR::GPIO::Pull::UP});
@@ -33,6 +42,21 @@ inline uint32_t SX1281Bus::NowUs()
   return static_cast<uint32_t>(LibXR::Timebase::GetMicroseconds());
 }
 
+inline bool SX1281Bus::WaitReady()
+{
+  uint32_t state = spi_state_.load(std::memory_order_acquire);
+  if (state != SPI_RUNNING)
+  {
+    return true;
+  }
+  const uint32_t start = NowUs();
+  while (state == SPI_RUNNING && Elapsed(NowUs(), start) < SPI_TIMEOUT_US)
+  {
+    state = spi_state_.load(std::memory_order_acquire);
+  }
+  return state != SPI_RUNNING;
+}
+
 inline bool SX1281Bus::WaitNotBusy()
 {
   // 9.1：BUSY 为低时才能开始命令。 / 9.1: a command may start only while BUSY is low.
@@ -53,38 +77,43 @@ inline bool SX1281Bus::WaitNotBusy()
 
 inline bool SX1281Bus::Exchange(size_t size)
 {
-  if (size == 0 || size > MAX_TRANSFER_SIZE || !WaitNotBusy())
+  if (size == 0 || size > MAX_TRANSFER_SIZE || !WaitReady() || !WaitNotBusy())
   {
     return false;
   }
-  spi_status_.store(LibXR::SPI::OperationRW::OperationPollingStatus::RUNNING,
-                    std::memory_order_relaxed);
+  spi_state_.store(SPI_RUNNING, std::memory_order_release);
   nss_.Write(false);
   const auto ans = spi_.ReadAndWrite(LibXR::RawData(rx_, size),
-                                     LibXR::ConstRawData(tx_, size), spi_op_);
-  bool ok = ans == LibXR::ErrorCode::OK;
-  if (ok)
+                                     LibXR::ConstRawData(tx_, size), spi_cb_, false);
+  if (ans != LibXR::ErrorCode::OK)
   {
-    // 轮询传输返回时已经完成，这时不读时间。 / A polled transfer is done when it
-    // returns; the time is read only otherwise.
-    auto status = spi_status_.load(std::memory_order_acquire);
-    if (status == LibXR::SPI::OperationRW::OperationPollingStatus::RUNNING)
-    {
-      const uint32_t start = NowUs();
-      while (status == LibXR::SPI::OperationRW::OperationPollingStatus::RUNNING &&
-             Elapsed(NowUs(), start) < SPI_TIMEOUT_US)
-      {
-        status = spi_status_.load(std::memory_order_acquire);
-      }
-    }
-    ok = status == LibXR::SPI::OperationRW::OperationPollingStatus::DONE;
+    spi_state_.store(SPI_IDLE, std::memory_order_release);
+    nss_.Write(true);
+    return false;
   }
+  // 轮询传输返回时已经完成，这时不读时间。 / A polled transfer is done when it
+  // returns; the time is read only otherwise.
+  uint32_t state = spi_state_.load(std::memory_order_acquire);
+  if (state == SPI_RUNNING)
+  {
+    const uint32_t start = NowUs();
+    while (state == SPI_RUNNING && Elapsed(NowUs(), start) < SPI_TIMEOUT_US)
+    {
+      state = spi_state_.load(std::memory_order_acquire);
+    }
+  }
+  // On SPI_TIMEOUT_US, leave spi_state_ == SPI_RUNNING so WaitReady() prevents any
+  // caller from touching tx_/rx_ until the delayed SPI callback finishes.
   nss_.Write(true);
-  return ok;
+  return state == SPI_DONE;
 }
 
 inline bool SX1281Bus::WriteCommand(uint8_t command, const uint8_t* params, size_t size)
 {
+  if (!WaitReady())
+  {
+    return false;
+  }
   tx_[0] = command;
   if (size > 0)
   {
@@ -95,6 +124,10 @@ inline bool SX1281Bus::WriteCommand(uint8_t command, const uint8_t* params, size
 
 inline bool SX1281Bus::ReadCommand(uint8_t command, uint8_t* out, size_t size)
 {
+  if (!WaitReady())
+  {
+    return false;
+  }
   tx_[0] = command;
   std::memset(&tx_[1], 0, size + 1);
   if (!Exchange(size + 2))
@@ -108,6 +141,10 @@ inline bool SX1281Bus::ReadCommand(uint8_t command, uint8_t* out, size_t size)
 inline bool SX1281Bus::WriteRegisters(uint16_t address, const uint8_t* data, size_t size)
 {
   using namespace SX1281Regs;
+  if (!WaitReady())
+  {
+    return false;
+  }
   tx_[0] = CMD_WRITE_REGISTER;
   tx_[1] = static_cast<uint8_t>(address >> 8);
   tx_[2] = static_cast<uint8_t>(address);
@@ -124,6 +161,10 @@ inline bool SX1281Bus::WriteRegister16(uint16_t address, uint16_t value)
 inline bool SX1281Bus::WriteBuffer(uint8_t offset, const uint8_t* data, uint8_t size)
 {
   using namespace SX1281Regs;
+  if (!WaitReady())
+  {
+    return false;
+  }
   tx_[0] = CMD_WRITE_BUFFER;
   tx_[1] = offset;
   std::memcpy(&tx_[2], data, size);
@@ -133,6 +174,10 @@ inline bool SX1281Bus::WriteBuffer(uint8_t offset, const uint8_t* data, uint8_t 
 inline bool SX1281Bus::ReadBuffer(uint8_t offset, uint8_t* out, uint8_t size)
 {
   using namespace SX1281Regs;
+  if (!WaitReady())
+  {
+    return false;
+  }
   tx_[0] = CMD_READ_BUFFER;
   tx_[1] = offset;
   std::memset(&tx_[2], 0, static_cast<size_t>(size) + 1);
