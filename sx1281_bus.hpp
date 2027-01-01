@@ -33,7 +33,7 @@ class SX1281Bus
 
   /// 中断状态；超时时为 0 / Interrupt status; 0 on a timeout.
   uint16_t GetIrqStatus();
-  void ClearIrq();
+  bool ClearIrq();
 
   static uint32_t NowUs();
   static uint32_t Elapsed(uint32_t now, uint32_t then) { return now - then; }

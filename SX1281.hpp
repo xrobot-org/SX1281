@@ -16,7 +16,6 @@ depends: []
 #include "sx1281_bus.hpp"
 #include "sx1281_modem.hpp"
 
-
 /**
  * @brief SX1281 / SX1280 2.4 GHz 收发器驱动，LoRa、GFSK 或 FLRC 分组模式。
  *        Driver for the SX1281 / SX1280 2.4 GHz transceiver in LoRa, GFSK or FLRC
@@ -287,10 +286,10 @@ class SX1281
   bool SetPacketParams(uint8_t payload_size);
 
   // 收发切换 / Switching between transmit and receive
-  void EnterFs();
+  bool EnterFs();
   void EnterRx();
   TxState CheckTx();
-  void EndTx(TxState state);
+  bool EndTx(TxState state);
   void FinishSend();
   void SetRfSwitch(bool transmit);
 

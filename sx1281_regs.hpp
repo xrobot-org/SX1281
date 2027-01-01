@@ -35,10 +35,17 @@ inline constexpr uint8_t CMD_CLEAR_IRQ_STATUS = 0x97;
 inline constexpr uint8_t CMD_SET_AUTO_FS = 0x9E;
 inline constexpr uint8_t CMD_SET_FS = 0xC1;
 
+inline constexpr uint16_t REG_LORA_SF_CONFIG = 0x0925;
+inline constexpr uint16_t REG_FREQ_ERROR_CORRECTION = 0x093C;
 inline constexpr uint16_t REG_CRC_SEED = 0x09C8;
 inline constexpr uint16_t REG_SYNC_WORD_1 = 0x09CE;
 inline constexpr uint16_t REG_XOSC_CAP_BANK_A = 0x0A0E;
 inline constexpr uint16_t REG_XOSC_CAP_BANK_B = 0x0A0F;
+
+// LoRa SF7/SF8 附加配置与频偏补偿使能（14.4.1）。
+// Additional LoRa SF7/SF8 config and frequency error compensation enable (14.4.1).
+inline constexpr uint8_t LORA_SF7_SF8_CONFIG = 0x37;
+inline constexpr uint8_t FREQ_ERROR_CORRECTION_ENABLE = 0x01;
 
 inline constexpr uint8_t STANDBY_RC = 0x00;
 inline constexpr uint8_t STANDBY_XOSC = 0x01;
