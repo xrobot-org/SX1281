@@ -84,6 +84,7 @@ inline LibXR::ErrorCode SX1281::Send(const uint8_t* data, uint8_t size)
   {
     return LibXR::ErrorCode::ARG_ERR;
   }
+  bool ready = true;
   switch (state_)
   {
     case State::STOPPED:
@@ -97,14 +98,20 @@ inline LibXR::ErrorCode SX1281::Send(const uint8_t* data, uint8_t size)
       {
         return LibXR::ErrorCode::BUSY;
       }
-      EndTx(tx);  // 发完后 AutoFs 停在 FS / after TxDone, AutoFs stays in FS
+      ready = EndTx(tx);  // 发完后 AutoFs 停在 FS / after TxDone, AutoFs stays in FS
       break;
     }
     case State::RX:
-      EnterFs();
+      ready = EnterFs();
       break;
     case State::PREPARED:
       break;
+  }
+  if (!ready)
+  {
+    tx_errors_++;
+    FinishSend();
+    return LibXR::ErrorCode::FAILED;
   }
   SetRfSwitch(true);
   const bool ok = bus_.WriteBuffer(TX_BASE, data, size) && SetPacketParams(size) &&
@@ -175,13 +182,17 @@ inline int SX1281::Receive(uint8_t* out)
     return 0;
   }
   watch_.heard_us = watch_.rearmed_us = SX1281Bus::NowUs();
+  watch_.preamble_seen = false;
   watch_.arriving = false;
   // 下一包可能紧跟着到，少一条命令就早一点读到缓冲。
   // The next packet may follow right behind, so every command saved reaches the buffer
   // sooner.
   const uint16_t irq = Modem().errors_in_packet_status ? 0 : bus_.GetIrqStatus();
   bus_.ClearIrq();
-  if ((irq & (IRQ_CRC_ERROR | IRQ_HEADER_ERROR)) != 0 || PacketStatusBad())
+  const bool irq_bad =
+      !Modem().errors_in_packet_status &&
+      ((irq & IRQ_RX_DONE) == 0 || (irq & (IRQ_CRC_ERROR | IRQ_HEADER_ERROR)) != 0);
+  if (irq_bad || PacketStatusBad())
   {
     rx_errors_++;
     return -1;
@@ -216,8 +227,8 @@ inline LibXR::ErrorCode SX1281::Tune(uint32_t frequency_hz)
     return LibXR::ErrorCode::OK;  // 复位完成时用新频点配置 / used when the reset ends
   }
   const uint8_t xosc = STANDBY_XOSC;
-  const bool ok = bus_.WriteCommand(CMD_SET_STANDBY, &xosc, 1) &&
-                  bus_.SetRfFrequency(frequency_hz);
+  const bool ok =
+      bus_.WriteCommand(CMD_SET_STANDBY, &xosc, 1) && bus_.SetRfFrequency(frequency_hz);
   bus_.ClearIrq();
   EnterRx();
   return ok ? LibXR::ErrorCode::OK : LibXR::ErrorCode::FAILED;
@@ -252,7 +263,7 @@ inline bool SX1281::Restart()
 inline void SX1281::HoldReset()
 {
   state_ = State::IN_RESET;
-  SetRfSwitch(false);
+  txen_.Write(false);
   rxen_.Write(false);
   nreset_.Write(false);
 }
@@ -281,8 +292,15 @@ inline bool SX1281::Configure()
       bus_.SetRfFrequency(config_.frequency_hz) &&
       bus_.WriteCommand(CMD_SET_BUFFER_BASE_ADDRESS, buffer_base, sizeof(buffer_base)) &&
       bus_.WriteCommand(CMD_SET_MODULATION_PARAMS, modem.modulation,
-                        sizeof(modem.modulation)) &&
-      SetPacketParams(MaxPayload());
+                        sizeof(modem.modulation));
+  if (ok && modem.packet_type == PACKET_TYPE_LORA)
+  {
+    const uint8_t sf_cfg = LORA_SF7_SF8_CONFIG;
+    const uint8_t fec_mode = FREQ_ERROR_CORRECTION_ENABLE;
+    ok = bus_.WriteRegisters(REG_LORA_SF_CONFIG, &sf_cfg, 1) &&
+         bus_.WriteRegisters(REG_FREQ_ERROR_CORRECTION, &fec_mode, 1);
+  }
+  ok = ok && SetPacketParams(MaxPayload());
   if (ok && modem.sync_word != SX1281Modem::SyncWord::NONE)
   {
     ok = WriteSyncWord() && bus_.WriteRegister16(REG_CRC_SEED, config_.crc_seed);
@@ -333,14 +351,17 @@ inline bool SX1281::SetPacketParams(uint8_t payload_size)
 // 收发切换 / Switching between transmit and receive
 // ---------------------------------------------------------------------------------------
 
-inline void SX1281::EnterFs()
+inline bool SX1281::EnterFs()
 {
   using namespace SX1281Regs;
   // 10.8：FS 到发射 27 us；11.6.4：SetTx 前清 IRQ。
   // 10.8: FS to Tx takes 27 us; 11.6.4: IRQs are cleared before SetTx.
-  bus_.WriteCommand(CMD_SET_FS, nullptr, 0);
-  bus_.ClearIrq();
-  state_ = State::PREPARED;
+  const bool ok = bus_.WriteCommand(CMD_SET_FS, nullptr, 0) && bus_.ClearIrq();
+  if (ok)
+  {
+    state_ = State::PREPARED;
+  }
+  return ok;
 }
 
 inline void SX1281::EnterRx()
@@ -375,14 +396,16 @@ inline SX1281::TxState SX1281::CheckTx()
   return TxState::TIMED_OUT;
 }
 
-inline void SX1281::EndTx(TxState state)
+inline bool SX1281::EndTx(TxState state)
 {
   using namespace SX1281Regs;
+  bool ok = true;
   if (state == TxState::TIMED_OUT)
   {
-    bus_.WriteCommand(CMD_SET_FS, nullptr, 0);  // 可能还在发射 / it may still be on air
+    // 可能还在发射 / it may still be on air
+    ok = bus_.WriteCommand(CMD_SET_FS, nullptr, 0);
   }
-  bus_.ClearIrq();
+  return ok && bus_.ClearIrq();
 }
 
 inline void SX1281::FinishSend()
@@ -395,8 +418,16 @@ inline void SX1281::FinishSend()
 
 inline void SX1281::SetRfSwitch(bool transmit)
 {
-  rxen_.Write(!transmit);
-  txen_.Write(transmit);
+  if (transmit)
+  {
+    rxen_.Write(false);
+    txen_.Write(true);
+  }
+  else
+  {
+    txen_.Write(false);
+    rxen_.Write(true);
+  }
 }
 
 // ---------------------------------------------------------------------------------------

@@ -110,7 +110,7 @@ inline bool SX1281Bus::Exchange(size_t size)
 
 inline bool SX1281Bus::WriteCommand(uint8_t command, const uint8_t* params, size_t size)
 {
-  if (!WaitReady())
+  if (size > MAX_TRANSFER_SIZE - 1 || (size > 0 && params == nullptr) || !WaitReady())
   {
     return false;
   }
@@ -124,7 +124,7 @@ inline bool SX1281Bus::WriteCommand(uint8_t command, const uint8_t* params, size
 
 inline bool SX1281Bus::ReadCommand(uint8_t command, uint8_t* out, size_t size)
 {
-  if (!WaitReady())
+  if (size > MAX_TRANSFER_SIZE - 2 || (size > 0 && out == nullptr) || !WaitReady())
   {
     return false;
   }
@@ -134,21 +134,27 @@ inline bool SX1281Bus::ReadCommand(uint8_t command, uint8_t* out, size_t size)
   {
     return false;
   }
-  std::memcpy(out, &rx_[2], size);
+  if (size > 0)
+  {
+    std::memcpy(out, &rx_[2], size);
+  }
   return true;
 }
 
 inline bool SX1281Bus::WriteRegisters(uint16_t address, const uint8_t* data, size_t size)
 {
   using namespace SX1281Regs;
-  if (!WaitReady())
+  if (size > MAX_TRANSFER_SIZE - 3 || (size > 0 && data == nullptr) || !WaitReady())
   {
     return false;
   }
   tx_[0] = CMD_WRITE_REGISTER;
   tx_[1] = static_cast<uint8_t>(address >> 8);
   tx_[2] = static_cast<uint8_t>(address);
-  std::memcpy(&tx_[3], data, size);
+  if (size > 0)
+  {
+    std::memcpy(&tx_[3], data, size);
+  }
   return Exchange(size + 3);
 }
 
@@ -161,20 +167,23 @@ inline bool SX1281Bus::WriteRegister16(uint16_t address, uint16_t value)
 inline bool SX1281Bus::WriteBuffer(uint8_t offset, const uint8_t* data, uint8_t size)
 {
   using namespace SX1281Regs;
-  if (!WaitReady())
+  if ((size > 0 && data == nullptr) || !WaitReady())
   {
     return false;
   }
   tx_[0] = CMD_WRITE_BUFFER;
   tx_[1] = offset;
-  std::memcpy(&tx_[2], data, size);
+  if (size > 0)
+  {
+    std::memcpy(&tx_[2], data, size);
+  }
   return Exchange(static_cast<size_t>(size) + 2);
 }
 
 inline bool SX1281Bus::ReadBuffer(uint8_t offset, uint8_t* out, uint8_t size)
 {
   using namespace SX1281Regs;
-  if (!WaitReady())
+  if ((size > 0 && out == nullptr) || !WaitReady())
   {
     return false;
   }
@@ -185,7 +194,10 @@ inline bool SX1281Bus::ReadBuffer(uint8_t offset, uint8_t* out, uint8_t size)
   {
     return false;
   }
-  std::memcpy(out, &rx_[3], size);
+  if (size > 0)
+  {
+    std::memcpy(out, &rx_[3], size);
+  }
   return true;
 }
 
@@ -210,9 +222,9 @@ inline uint16_t SX1281Bus::GetIrqStatus()
   return static_cast<uint16_t>((static_cast<uint16_t>(status[0]) << 8) | status[1]);
 }
 
-inline void SX1281Bus::ClearIrq()
+inline bool SX1281Bus::ClearIrq()
 {
   using namespace SX1281Regs;
   const uint8_t all[2] = {0xFF, 0xFF};
-  WriteCommand(CMD_CLEAR_IRQ_STATUS, all, sizeof(all));
+  return WriteCommand(CMD_CLEAR_IRQ_STATUS, all, sizeof(all));
 }
