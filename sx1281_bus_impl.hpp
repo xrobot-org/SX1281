@@ -5,6 +5,8 @@
 
 #include <cstring>
 
+#include "gpio.hpp"
+#include "spi.hpp"
 #include "timebase.hpp"
 
 inline SX1281Bus::SX1281Bus(LibXR::SPI& spi, LibXR::GPIO& nss, LibXR::GPIO& busy)
@@ -110,46 +112,52 @@ inline bool SX1281Bus::Exchange(size_t size)
 
 inline bool SX1281Bus::WriteCommand(uint8_t command, const uint8_t* params, size_t size)
 {
-  if (!WaitReady())
+  if ((size > 0U && params == nullptr) || size > MAX_TRANSFER_SIZE - 1U || !WaitReady())
   {
     return false;
   }
   tx_[0] = command;
-  if (size > 0)
+  if (size > 0U)
   {
     std::memcpy(&tx_[1], params, size);
   }
-  return Exchange(size + 1);
+  return Exchange(size + 1U);
 }
 
 inline bool SX1281Bus::ReadCommand(uint8_t command, uint8_t* out, size_t size)
 {
-  if (!WaitReady())
+  if ((size > 0U && out == nullptr) || size > MAX_TRANSFER_SIZE - 2U || !WaitReady())
   {
     return false;
   }
   tx_[0] = command;
-  std::memset(&tx_[1], 0, size + 1);
-  if (!Exchange(size + 2))
+  std::memset(&tx_[1], 0, size + 1U);
+  if (!Exchange(size + 2U))
   {
     return false;
   }
-  std::memcpy(out, &rx_[2], size);
+  if (size > 0U)
+  {
+    std::memcpy(out, &rx_[2], size);
+  }
   return true;
 }
 
 inline bool SX1281Bus::WriteRegisters(uint16_t address, const uint8_t* data, size_t size)
 {
   using namespace SX1281Regs;
-  if (!WaitReady())
+  if ((size > 0U && data == nullptr) || size > MAX_TRANSFER_SIZE - 3U || !WaitReady())
   {
     return false;
   }
   tx_[0] = CMD_WRITE_REGISTER;
   tx_[1] = static_cast<uint8_t>(address >> 8);
   tx_[2] = static_cast<uint8_t>(address);
-  std::memcpy(&tx_[3], data, size);
-  return Exchange(size + 3);
+  if (size > 0U)
+  {
+    std::memcpy(&tx_[3], data, size);
+  }
+  return Exchange(size + 3U);
 }
 
 inline bool SX1281Bus::WriteRegister16(uint16_t address, uint16_t value)
@@ -161,31 +169,39 @@ inline bool SX1281Bus::WriteRegister16(uint16_t address, uint16_t value)
 inline bool SX1281Bus::WriteBuffer(uint8_t offset, const uint8_t* data, uint8_t size)
 {
   using namespace SX1281Regs;
-  if (!WaitReady())
+  if ((size > 0U && data == nullptr) ||
+      static_cast<size_t>(size) > MAX_TRANSFER_SIZE - 2U || !WaitReady())
   {
     return false;
   }
   tx_[0] = CMD_WRITE_BUFFER;
   tx_[1] = offset;
-  std::memcpy(&tx_[2], data, size);
-  return Exchange(static_cast<size_t>(size) + 2);
+  if (size > 0U)
+  {
+    std::memcpy(&tx_[2], data, size);
+  }
+  return Exchange(static_cast<size_t>(size) + 2U);
 }
 
 inline bool SX1281Bus::ReadBuffer(uint8_t offset, uint8_t* out, uint8_t size)
 {
   using namespace SX1281Regs;
-  if (!WaitReady())
+  if ((size > 0U && out == nullptr) ||
+      static_cast<size_t>(size) > MAX_TRANSFER_SIZE - 3U || !WaitReady())
   {
     return false;
   }
   tx_[0] = CMD_READ_BUFFER;
   tx_[1] = offset;
-  std::memset(&tx_[2], 0, static_cast<size_t>(size) + 1);
-  if (!Exchange(static_cast<size_t>(size) + 3))
+  std::memset(&tx_[2], 0, static_cast<size_t>(size) + 1U);
+  if (!Exchange(static_cast<size_t>(size) + 3U))
   {
     return false;
   }
-  std::memcpy(out, &rx_[3], size);
+  if (size > 0U)
+  {
+    std::memcpy(out, &rx_[3], size);
+  }
   return true;
 }
 
