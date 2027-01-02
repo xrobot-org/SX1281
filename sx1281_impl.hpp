@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "gpio.hpp"
+#include "spi.hpp"
 #include "timebase.hpp"
 
 inline SX1281::SX1281(LibXR::SPI& spi, LibXR::GPIO& nss, LibXR::GPIO& busy,
@@ -298,9 +300,12 @@ inline bool SX1281::Configure()
   ok = ok && bus_.WriteCommand(CMD_SET_TX_PARAMS, tx_params, sizeof(tx_params)) &&
        bus_.WriteCommand(CMD_SET_DIO_IRQ_PARAMS, irq_params, sizeof(irq_params)) &&
        bus_.WriteCommand(CMD_SET_AUTO_FS, &auto_fs, 1);
-  bus_.ClearIrq();
-  EnterRx();
-  watch_.heard_us = SX1281Bus::NowUs();
+  if (ok)
+  {
+    bus_.ClearIrq();
+    EnterRx();
+    watch_.heard_us = SX1281Bus::NowUs();
+  }
   return ok;
 }
 
